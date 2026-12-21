@@ -1,0 +1,8 @@
+*
+!bun.lock
+!package.json
+!tsconfig.json
+!src/
+!src/**/*.ts
+!defaults/
+!defaults/*.md

@@ -1,0 +1,24 @@
+{
+  "name": "awsl-pi-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "start": "bun src/main.ts",
+    "build": "bun run typecheck && bun build --compile --aot --minify src/main.ts --outfile dist/awsl-pi-bot"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-env": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}
