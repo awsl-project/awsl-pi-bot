@@ -1,46 +1,107 @@
 # awsl-pi-bot
 
-A self-hosted HTTP and WebSocket agent built on Pi Durable. The image includes a Bun AOT executable and the matching upstream `pi-env` binary for Linux AMD64 and ARM64.
+[![Image build](https://github.com/awsl-project/awsl-pi-bot/actions/workflows/image.yaml/badge.svg)](https://github.com/awsl-project/awsl-pi-bot/actions/workflows/image.yaml)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+Run a [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable) agent behind your own chat client, webhook or messaging adapter. One process can serve multiple workspaces, each with its own credentials, sessions, memory and tools.
+
+**[Quick start](#quick-start) · [API](#api) · [Workspaces](#workspaces) · [Tools](#tools) · [Build](#build)**
 
 ## Quick start
 
-Use an OpenAI-compatible chat completions endpoint. Set `MODEL_BASE_URL` to the API base including the version prefix, `MODEL_ID` to the model name, and `API_KEY` to its credential.
+You need Docker and an OpenAI-compatible Chat Completions endpoint. The [GHCR image](https://github.com/awsl-project/awsl-pi-bot/pkgs/container/awsl-pi-bot) runs on Linux AMD64 and ARM64.
 
-```sh
+### 1. Set credentials
+
+Replace the example URL and model ID. The agent uses `API_KEY` to call the model. Your client uses `BOT_TOKEN` to call the agent.
+
+```bash
+export MODEL_BASE_URL="https://api.example.com/v1"
+export MODEL_ID="your-model"
+read -rsp "Model API key " API_KEY && echo
+export API_KEY
 export BOT_TOKEN="$(openssl rand -hex 32)"
-docker run -d --name pi-bot -p 127.0.0.1:8080:8080 \
-  -e BOT_TOKEN -e MODEL_BASE_URL -e MODEL_ID -e API_KEY \
-  -v pi-data:/data ghcr.io/awsl-project/awsl-pi-bot:latest
-
-curl -H "Authorization: Bearer $BOT_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"session":"chat","id":"demo-1","text":"Hello!"}' http://localhost:8080/v1/messages
-curl -H "Authorization: Bearer $BOT_TOKEN" -H 'Accept: text/event-stream' \
-  http://localhost:8080/v1/tasks/demo-1
 ```
 
-The default workspace runs a single chat session with persistent history and automatic compaction. It grants no tool access. Keep the API on a trusted network and use TLS for remote clients.
+### 2. Start the service
 
-## Requests
+```bash
+docker run -d --name pi-bot \
+  -p 127.0.0.1:8080:8080 \
+  -e MODEL_BASE_URL -e MODEL_ID -e API_KEY -e BOT_TOKEN \
+  -v pi-data:/data \
+  ghcr.io/awsl-project/awsl-pi-bot:latest
+```
 
-- `POST /v1/messages` accepts a unique request ID, a session name and text. The default mode is `queue`. Use `reject` to fail when busy or `interrupt` with a target ID and the interrupt permission.
-- `GET /v1/tasks/{id}` returns the current state and final answer. With `Accept: text/event-stream` it waits for a final event.
-- `DELETE /v1/tasks/{id}` cancels a request with the interrupt permission.
-- `/v1/ws` accepts the same messages over WebSocket and returns acknowledgements and final results.
+This starts a single workspace with a `chat` session and no tools. The named volume keeps conversation state and memory across container replacements.
 
-Use a workspace bearer token for every request. Repeating an ID with the same input retrieves the task. Reusing it with different input returns a conflict.
+### 3. Send a message and wait for the answer
 
-## Custom workspaces
+```bash
+api=http://127.0.0.1:8080/v1
+auth="Authorization: Bearer $BOT_TOKEN"
 
-Mount a YAML file and pass its path after the image name. Mount separate writable directories under `/data` for UID 1000, GID 1001. Relative paths resolve from the configuration directory.
+curl -fsS "$api/messages" -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"id":"demo-1","session":"chat","text":"What is 17 times 3?"}'
+
+curl -fsSN "$api/tasks/demo-1" -H "$auth" -H 'Accept: text/event-stream'
+```
+
+The first call acknowledges the request. The second waits for one final event.
+
+```text
+event: final
+data: {"id":"demo-1","status":"completed","answer":"51"}
+```
+
+## API
+
+Authenticate every request with the workspace bearer token, including the WebSocket handshake. Use TLS when exposing the API outside a trusted network.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `POST /v1/messages` | Submit `id`, `session` and `text`. A new request returns HTTP 202. |
+| `GET /v1/tasks/{id}` | Read the current state and answer as JSON. Request `text/event-stream` to wait for completion. |
+| `DELETE /v1/tasks/{id}` | Cancel a queued or running task. Requires `interrupt`. |
+| `WS /v1/ws` | Send the same JSON as the POST endpoint. Receive an acknowledgement and a final result keyed by ID. |
+
+### Ordering and retries
+
+Requests in one session run in order. Separate sessions can progress concurrently. Reusing an ID with identical input returns the existing task. Changing its input returns HTTP 409.
+
+| Message mode | When the session is busy |
+| --- | --- |
+| `queue` (default) | Wait in FIFO order. A full queue returns HTTP 429. |
+| `reject` | Return HTTP 409 immediately. |
+| `interrupt` | Set `target` to the active request ID to cancel it and run next. Requires `interrupt`. |
+
+A task moves from `queued` to `running` and ends as `completed`, `cancelled` or `failed`.
+
+## Workspaces
+
+Pass a YAML file to replace the default configuration. Each workspace has a unique token and separate directories. Sessions in the same workspace share long-term memory.
+
+```mermaid
+flowchart LR
+    C[Client or channel adapter] <-->|HTTP / SSE / WebSocket| A[Agent API]
+    A -->|Token A| W[Workspace A]
+    A -->|Token B| X[Workspace B]
+    W --> S[(Sessions and memory A)]
+    X --> T[(Sessions and memory B)]
+    W --> M[Allowed MCP tools]
+    X --> R[Optional execution environment]
+```
+
+Save this example as `service.yaml` and replace the model settings.
 
 ```yaml
 listen: {hostname: "0.0.0.0", port: 8080}
 workspaces:
   - id: example
-    session: chat
     tokenEnv: BOT_TOKEN
+    session: chat
     model:
-      id: example-model
+      id: your-model
       baseUrl: https://api.example.com/v1
       keyEnv: API_KEY
     paths:
@@ -53,18 +114,50 @@ workspaces:
     commands: [/help, /status, /new, /compact, /model]
 ```
 
-Use distinct bearer tokens, data directories and instruction files for each workspace. See [the configuration schema](src/config.ts) for session allowlists, fallback models and background delegation.
+```bash
+docker run -d --name pi-custom \
+  -p 127.0.0.1:8081:8080 -e API_KEY -e BOT_TOKEN \
+  -v "$PWD/service.yaml:/config/service.yaml:ro" -v pi-custom-data:/data \
+  ghcr.io/awsl-project/awsl-pi-bot:latest /config/service.yaml
+```
 
-MCP servers support Streamable HTTP, SSE and stdio. Each server needs an explicit tool allowlist. Stdio commands run with the agent's privileges. Use only trusted commands and independently authorize access on each server.
+- **Instructions** — Mount a separate `AGENTS.md` for each workspace. Relative instruction paths resolve from the YAML file's directory.
+- **Storage** — Keep writable paths separate and accessible to UID 1000, GID 1001. SQLite stores session history and the request queue under `state`.
+- **Memory** — The agent reads `MEMORY.md` from the memory directory and archives idle sessions after 15 minutes. The archive prompt controls the summary written to `history.jsonl`.
 
-Native file and shell tools require a separately isolated execution environment. The image provides `/opt/runner/pi-env` for that environment. It does not start a privileged runner or a channel adapter.
+## Tools
+
+Add an `mcp` list to a workspace to expose selected tools through tool search.
+
+```yaml
+mcp:
+  - name: catalog
+    transport: http
+    url: https://tools.example.com/mcp
+    tokenFile: /run/secrets/catalog
+    allow: [lookup_item, check_stock]
+```
+
+| Capability | Setup |
+| --- | --- |
+| MCP | Use Streamable HTTP, SSE or stdio. Authorize each workspace on the server. Stdio commands run with the agent's privileges. |
+| Background work | Configure `subagent.tools` and `subagent.instructionsFile` to delegate work while the main session continues. |
+| Native file and shell tools | Connect a separate execution environment through `execution.socket`. The image includes the matching upstream `/opt/runner/pi-env` binary. Supply your own isolated runner. |
+
+See the [configuration schema](src/config.ts) for session allowlists, fallback models, execution permissions and timeouts.
 
 ## Build
 
-```sh
+Use Bun 1.5.0 and run the build on the target architecture.
+
+```bash
 bun install --frozen-lockfile --ignore-scripts
 bun run build
 docker build -t awsl-pi-bot .
 ```
 
-The build runs strict TypeScript checks and Bun's experimental `--compile --aot` on the target architecture. CI builds on native runners and publishes a single multi-platform `latest` tag.
+The build runs strict TypeScript checks and compiles the agent with Bun's experimental `--compile --aot`. [GitHub Actions](.github/workflows/image.yaml) builds on native AMD64 and ARM64 runners and publishes a single multi-platform `latest` tag.
+
+## License
+
+[MIT](LICENSE)
