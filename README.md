@@ -33,7 +33,7 @@ docker run -d --name pi-bot \
   ghcr.io/awsl-project/awsl-pi-bot:latest
 ```
 
-This starts a single workspace with a `chat` session and no tools. The named volume keeps conversation state and memory across container replacements.
+This starts a single workspace with a `chat` session and the built-in `emit_message` tool. The named volume keeps conversation state and memory across container replacements.
 
 ### 3. Send a message and wait for the answer
 
@@ -47,11 +47,12 @@ curl -fsS "$api/messages" -H "$auth" -H 'Content-Type: application/json' \
 curl -fsSN "$api/tasks/demo-1" -H "$auth" -H 'Accept: text/event-stream'
 ```
 
-The first call acknowledges the request. The second waits for one final event.
+The first call acknowledges the request. The second streams any intermediate messages followed by the final result. A simple question usually produces just one event.
 
 ```text
+id: 1
 event: final
-data: {"id":"demo-1","status":"completed","answer":"51"}
+data: {"type":"final","seq":1,"id":"demo-1","status":"completed","answer":"51"}
 ```
 
 ## API
@@ -61,9 +62,29 @@ Authenticate every request with the workspace bearer token, including the WebSoc
 | Endpoint | Behavior |
 | --- | --- |
 | `POST /v1/messages` | Submit `id`, `session` and `text`. A new request returns HTTP 202. |
-| `GET /v1/tasks/{id}` | Read the current state and answer as JSON. Request `text/event-stream` to wait for completion. |
+| `GET /v1/tasks/{id}` | Read the task status, intermediate `messages` and final `answer`. Use `Accept: text/event-stream` to follow the task. |
 | `DELETE /v1/tasks/{id}` | Cancel a queued or running task. Requires `interrupt`. |
-| `WS /v1/ws` | Send the same JSON as the POST endpoint. Receive an acknowledgement and a final result keyed by ID. |
+| `WS /v1/ws` | Send the same JSON as the POST endpoint. Receive an `ack`, zero or more `message` frames and a `final` frame for each accepted request. |
+
+### Multiple messages per request
+
+For a four-part response, the model can call `emit_message` three times and give the fourth part as its final answer. The client receives each message as soon as Pi Durable commits it. The model decides when to use the tool. Regular answers can skip it. The tool is available in the main chat and sessions that inherit its tools. Restricted secondary sessions and delegated tasks do not get it.
+
+A WebSocket client might receive these frames for one request.
+
+```jsonl
+{"type":"ack","code":202,"id":"steps"}
+{"type":"message","id":"steps","seq":1,"text":"Step 1 is complete."}
+{"type":"message","id":"steps","seq":2,"text":"Step 2 is complete."}
+{"type":"message","id":"steps","seq":3,"text":"Step 3 is complete."}
+{"type":"final","seq":4,"id":"steps","status":"completed","answer":"Step 4 is complete."}
+```
+
+Deliver each `message.text` and then the completed `final.answer`. Earlier messages remain visible if the task fails or is cancelled. Tool arguments, raw tool results and model reasoning are excluded from the feed. Each request allows up to 32 intermediate messages of 8,192 characters each.
+
+- **HTTP polling** returns `messages` as an array of `{seq, text}` pairs. Use `?after=2` to skip the first two messages. Read any remaining messages before handling the terminal status.
+- **SSE** uses the same message and final frames with the sequence as the event ID. Resume with `Last-Event-ID` and close the stream on `final`.
+- **WebSocket** clients can resubmit the same request to replay it. Deduplicate by workspace, request ID and sequence number. Disconnecting leaves the task running.
 
 ### Ordering and retries
 

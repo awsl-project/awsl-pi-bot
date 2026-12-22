@@ -10,6 +10,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { sessionRouter } from "./sessions.ts";
 import { createArchive } from "./memory.ts";
+import { messages, messageFeed } from "./extensions/messages.ts";
 import { createInbox } from "./inbox.ts";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Origin, textOf, answerText, delegatedAnswer, subagentExtension } from "./extensions/subagent.ts";
@@ -85,7 +86,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
   if (subagent && (!childTools.size || allowed.length + native.length !== childTools.size))
     throw new Error("子会话工具缺失或未授权");
   const all = subagent ? [...extensions, subagentExtension({ ...subagent, instructions: instructions + "\n" + subagent.prompt }, allowed, native)] : extensions;
-  for (const extension of all) {
+  for (const extension of [messages, ...all]) {
     if (installed.has(extension.name)) throw new Error("扩展重名");
     installed.add(extension.name);
     for (const tool of extension.tools ?? []) {
@@ -186,7 +187,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
   }
   const timer = setInterval(sweep, 60000);
   sweep();
-  return { inbox, accepts: router.accepts, async close() {
+  return { inbox, feed: messageFeed(harness), accepts: router.accepts, async close() {
     clearInterval(timer);
     await inbox.idle();
     await harness.close(ctx);

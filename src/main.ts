@@ -96,7 +96,7 @@ for (const ws of config.workspaces) {
     }, path: join(locations.state, "session.sqlite"), instructions, extensions
   });
   resources.push(agent);
-  clients.set("Bearer " + token, { accepts: agent.accepts, inbox: agent.inbox, permissions: ws.permissions ?? [] });
+  clients.set("Bearer " + token, { accepts: agent.accepts, inbox: agent.inbox, feed: agent.feed, permissions: ws.permissions ?? [] });
 }
 const server = startApi(token => clients.get(token), config.listen);
 console.log("Agent API", server.url.origin, "工作区", clients.size);
