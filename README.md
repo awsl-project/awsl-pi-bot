@@ -177,7 +177,9 @@ bun run build
 docker build -t awsl-pi-bot .
 ```
 
-The build runs strict TypeScript checks and compiles the agent with Bun's experimental `--compile --aot`. [GitHub Actions](.github/workflows/image.yaml) builds on native AMD64 and ARM64 runners and publishes a single multi-platform `latest` tag.
+The build runs strict TypeScript checks and compiles the agent with Bun's experimental `--compile --aot`. [GitHub Actions](.github/workflows/image.yaml) runs only on Git tag pushes. Native AMD64 and ARM64 runners build the image once per architecture. The publish job assigns both the Git tag and `latest` to the same multi-platform index.
+
+For example, pushing `v0.1.0` publishes `ghcr.io/awsl-project/awsl-pi-bot:v0.1.0` and `ghcr.io/awsl-project/awsl-pi-bot:latest`. Use a unique Docker-compatible version tag for each release.
 
 ## License
 
