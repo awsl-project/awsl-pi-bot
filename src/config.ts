@@ -5,7 +5,7 @@ const headers = z.record(z.string(), z.string());
 const count = z.int().positive();
 const model = z.object({
   id: z.string(), baseUrl: z.url(), keyEnv: z.string(),
-  contextWindow: count.optional(), maxTokens: count.optional()
+  contextWindow: count.optional(), maxTokens: count.optional(), imageMaxSide: count.optional()
 });
 const server = z.object({
   name: z.string(), allow: names, always: names.optional(), tokenFile: z.string().optional(),
