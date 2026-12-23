@@ -141,7 +141,7 @@ docker run -d --name pi-custom \
   ghcr.io/awsl-project/awsl-pi-bot:latest /config/service.yaml
 ```
 
-- **Images** — Set `model.imageMaxSide` to a positive pixel limit such as `4096` for a vision-capable endpoint. Configure `fallback.imageMaxSide` separately. With an execution environment and permission to use `read`, the model can inspect workspace images directly. The original image goes to the model provider and may remain in session history. Pi rejects oversized images without resizing them. Omit the setting for text-only models.
+- **Images** — Set `model.imageMaxSide` to a positive pixel limit such as `4096` for a vision-capable endpoint. Configure `fallback.imageMaxSide` separately. MCP tools can return PNG, JPEG, GIF and WebP image blocks directly, including mixed text and images. This works without a runner or file access. Workspace files still require an execution environment and permission to use `read`. The original image goes to the model provider and may remain in session history. Pi rejects oversized images without resizing them. Omit the setting for text-only models.
 - **Instructions** — Mount a separate `AGENTS.md` for each workspace. Relative instruction paths resolve from the YAML file's directory.
 - **Storage** — Keep writable paths separate and accessible to UID 1000, GID 1001. SQLite stores session history and the request queue under `state`.
 - **Working directory** — Native tools use `execution.cwd` inside the separate runner. The agent only needs its instructions, memory and state. Upgrade the agent image before removing `paths.workspace` from an existing configuration. Keep the existing data mounts unchanged.

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import { imageLimits } from "@earendil-works/pi-durable/tools";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { Origin } from "./extensions/subagent.ts";
 import type { Server } from "./config.ts";
@@ -44,19 +46,38 @@ export async function connectTools(config: Server) {
               timeout: config.timeoutMs ?? 60000, signal: context?.abortSignal
             });
             const {content, isError} = CallToolResultSchema.parse(result);
-            const output = content.filter(block => block.type === "text");
-            if (!output.length) throw new Error("仅接收文本和文件引用");
-            const bytes = output.reduce((n, block) => n + Buffer.byteLength(block.text), 0);
-            if (bytes <= inlineBytes)
-              return { output: output.map(({ text }) => ({ type: "text", text })), isError };
+            const output: (TextContent | ImageContent)[] = [];
+            let bytes = 0;
+            const ref = content.some(block => block.type === "image") ? (await api.agent(context)).model : undefined;
+            const model = ref && api.models.getModel(ref.provider, ref.modelId);
+            const limits = imageLimits(model);
+            for (const block of content) {
+              if (block.type === "text") {
+                bytes += Buffer.byteLength(block.text);
+                output.push({ type: "text", text: block.text });
+              } else if (block.type === "image" && model?.input.includes("image")) {
+                const { data, mimeType } = block;
+                if (data.length > limits.maxBytes) throw new Error("MCP 图片超过模型大小限制");
+                const { format, width, height } = await new Bun.Image(Buffer.from(data, "base64")).metadata();
+                if (!["png", "jpeg", "gif", "webp"].includes(format) || mimeType !== "image/" + format)
+                  throw new Error("MCP 图片格式不支持或与声明不符");
+                if (width > limits.maxWidth || height > limits.maxHeight) throw new Error("MCP 图片超过模型尺寸限制");
+                output.push({ type: "image", data, mimeType });
+              }
+            }
+            if (!output.length) throw new Error("没有可用的 MCP 内容，图片需要启用视觉模型和 imageMaxSide");
+            if (bytes <= inlineBytes) return { output, isError };
             if (origin.child || !api.env || !(await api.agent(context)).tools.some(tool => tool.name === "write")) throw new Error("工具结果过大，请分页或缩小查询范围");
             const path = api.env.cwd + "/tool-result-" + crypto.randomUUID() + ".txt";
-            const text = output.length === 1 && output[0] ? output[0].text : JSON.stringify(output);
+            const texts = output.filter(block => block.type === "text");
+            const text = texts.length === 1 && texts[0] ? texts[0].text : JSON.stringify(texts);
             const saved = await api.env.writeFile(path, text, context);
             if (!saved.ok) throw new Error("工具结果过大且写入失败，请分页查询");
-            return { output: [{ type: "text", text: JSON.stringify({
+            const file: TextContent = { type: "text", text: JSON.stringify({
               path, bytes: Buffer.byteLength(text), hint: "完整结果已保存。按需读取文件或缩小查询范围分页重查。"
-            }) }], isError };
+            }) };
+            return { output: output.filter(block => block.type === "image" || block === texts[0])
+              .map(block => block.type === "text" ? file : block), isError };
           }
         }));
       }
