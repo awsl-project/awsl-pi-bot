@@ -19,7 +19,7 @@ const config = configSchema.parse(file ? parse(await readFile(file, "utf8")) : {
     model: { id: process.env.MODEL_ID, baseUrl: process.env.MODEL_BASE_URL, keyEnv: "API_KEY" },
     paths: {
       agents: "AGENTS.md", archive: "archive.md",
-      workspace: "/data/workspace", memory: "/data/memory", state: "/data/state"
+      memory: "/data/memory", state: "/data/state"
     }
   }]
 });
@@ -34,13 +34,12 @@ for (const ws of config.workspaces) {
   if (!token || !ws.id || !ws.session || ids.has(ws.id) || clients.has("Bearer " + token))
     throw new Error("缺少工作区身份或重复绑定");
   ids.add(ws.id);
-  const locations = { workspace: "", memory: "", state: "", agents: "" };
-  for (const name of ["workspace", "memory", "state", "agents"] as const) {
+  const locations = { memory: "", state: "", agents: "" };
+  for (const name of ["memory", "state", "agents"] as const) {
     const configured = resolve(base, ws.paths[name]);
     if (name !== "agents") await mkdir(configured, { recursive: true, mode: 0o700 });
     const path = await realpath(configured);
     for (const prior of paths) {
-      if (name === "agents" && prior === locations.workspace) continue;
       if (path === prior || path.startsWith(prior + "/") || prior.startsWith(path + "/"))
         throw new Error("工作区路径重叠");
     }

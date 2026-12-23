@@ -16,7 +16,7 @@ const server = z.object({
 ]));
 const workspace = z.object({
   id: z.string(), session: z.string(), tokenEnv: z.string().optional(), tokenFile: z.string().optional(),
-  paths: z.object({ agents: z.string(), archive: z.string(), workspace: z.string(), memory: z.string(), state: z.string() }),
+  paths: z.object({ agents: z.string(), archive: z.string(), memory: z.string(), state: z.string() }),
   model, fallback: model.optional(), mcp: z.array(server).optional(),
   execution: z.object({ socket: z.string(), cwd: z.string(), allow: names.optional() }).optional(),
   permissions: names.optional(), commands: names.optional(), sessions: z.record(z.string(), names).optional(),
