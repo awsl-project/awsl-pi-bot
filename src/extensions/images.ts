@@ -1,5 +1,6 @@
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import { defineExtension, GenerationTask, hook, ToolTask } from "@earendil-works/pi-durable";
+import { gifPreview } from "./gif.ts";
 import { DEFAULT_IMAGE_LIMITS } from "@earendil-works/pi-durable/tools";
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
@@ -19,7 +20,7 @@ function isReference(block: Block): block is Reference {
     && "bytes" in block && typeof block.bytes === "number" && Number.isSafeInteger(block.bytes) && block.bytes > 0;
 }
 
-export async function imageHistory(path: string) {
+export async function imageHistory(path: string, limits = DEFAULT_IMAGE_LIMITS) {
   const ephemeral = path === ":memory:";
   const dir = ephemeral ? await mkdtemp(join(await realpath(tmpdir()), "pi-images-")) : resolve(dirname(path), "images");
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -45,14 +46,21 @@ export async function imageHistory(path: string) {
     return blocks;
   }
 
-  async function restore(ref: Reference): Promise<Block> {
+  async function restore(ref: Reference): Promise<Block[]> {
     try {
       const file = await open(join(dir, ref.imageRef), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const info = await file.stat();
         if (info.isFile() && info.nlink === 1 && 4 * Math.ceil(info.size / 3) === ref.bytes) {
           const data = await file.readFile();
-          if (digest(data) === ref.imageRef) return { type: "image", mimeType: ref.mimeType, data: data.toString("base64") };
+          if (digest(data) === ref.imageRef) {
+            if (ref.mimeType !== "image/gif") return [{ type: "image", mimeType: ref.mimeType, data: data.toString("base64") }];
+            try {
+              return gifPreview(data, limits);
+            } catch {
+              return [{ type: "text", text: "[GIF preview unavailable. Extract a smaller PNG from the original if needed.]" }];
+            }
+          }
         }
       } finally {
         await file.close();
@@ -60,7 +68,7 @@ export async function imageHistory(path: string) {
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    return { type: "text", text: "[Image unavailable. Reopen the source if needed.]" };
+    return [{ type: "text", text: "[Image unavailable. Reopen the source if needed.]" }];
   }
 
   const extension = defineExtension({
@@ -76,7 +84,7 @@ export async function imageHistory(path: string) {
         async beforeRequest({ messages }) {
           const turn = messages.findLastIndex(m => m.role === "user");
           const batch = messages.findLastIndex(m => m.role === "assistant");
-          let remaining = DEFAULT_IMAGE_LIMITS.maxBytes;
+          let remaining = limits.maxBytes;
           let projected: Message[] | undefined;
           for (let i = messages.length - 1; i >= 0; i--) {
             const m = messages[i]!;
@@ -84,12 +92,22 @@ export async function imageHistory(path: string) {
             if (typeof m.content === "string") continue;
             const bytes = m.content.reduce((n, b) => isReference(b) ? n + b.bytes : n, 0);
             if (!bytes) continue;
-            remaining -= bytes;
-            const show = turn >= 0 && i >= turn && (i > batch || i === turn || remaining >= 0);
-            const content = m.content.slice();
-            for (const [j, block] of content.entries()) {
-              if (!isReference(block)) continue;
-              content[j] = show ? await restore(block) : { type: "text", text: "[Earlier image omitted. Reopen the source if needed.]" };
+            const current = turn >= 0 && (i > batch || i === turn) && i >= turn;
+            const content: Block[] = [];
+            let show = turn >= 0 && i >= turn && (current || remaining >= bytes);
+            for (const block of m.content) {
+              if (!isReference(block)) {
+                content.push(block);
+                continue;
+              }
+              const restored = show ? await restore(block) : [];
+              for (const item of restored) if (item.type === "image") remaining -= item.data.length;
+              if (!current && remaining < 0) show = false;
+              if (show) content.push(...restored);
+              else {
+                remaining = 0;
+                content.push({ type: "text", text: "[Earlier image omitted. Reopen the source if needed.]" });
+              }
             }
             projected ??= messages.slice();
             projected[i] = { ...m, content };

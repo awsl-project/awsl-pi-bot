@@ -13,7 +13,7 @@ import { createArchive } from "./memory.ts";
 import { imageHistory } from "./extensions/images.ts";
 import { messages, messageFeed } from "./extensions/messages.ts";
 import { createInbox } from "./inbox.ts";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { CodingTools, imageLimits } from "@earendil-works/pi-durable/tools";
 import { Origin, textOf, answerText, delegatedAnswer, subagentExtension } from "./extensions/subagent.ts";
 
 type Options = Pick<Workspace, "session" | "sessions" | "permissions" | "commands" | "maxTurns" |
@@ -70,7 +70,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
   const registry = createRegistry();
   const archive = createArchive(db, archiveDir, complete, separateRequests, archivePrompt);
   registry.install(archive.extension);
-  const images = await imageHistory(path);
+  const images = await imageHistory(path, imageLimits(models.getModel(model.provider, model.modelId)));
   registry.install(images.extension);
   const names = new Set(["tool_search"]);
   const installed = new Set(["tool-search", images.extension.name]);

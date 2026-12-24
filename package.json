@@ -14,11 +14,14 @@
     "@earendil-works/pi-env": "1.10.0",
     "@earendil-works/pi-schema": "1.10.0",
     "@modelcontextprotocol/sdk": "1.32.3",
+    "fast-png": "8.0.0",
+    "omggif": "1.0.10",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",
+    "@types/omggif": "1.0.5",
     "typescript": "^7.1.2"
   }
 }
