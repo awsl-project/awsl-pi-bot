@@ -20,7 +20,7 @@ const workspace = z.object({
   model, fallback: model.optional(), mcp: z.array(server).optional(),
   execution: z.object({ socket: z.string(), cwd: z.string(), allow: names.optional() }).optional(),
   permissions: names.optional(), commands: names.optional(), sessions: z.record(z.string(), names).optional(),
-  separateRequests: names.optional(), timeoutMs: count.optional(), maxTurns: count.optional(), capacity: count.optional(),
+  separateRequests: names.optional(), cancelOnRestart: names.optional(), timeoutMs: count.optional(), maxTurns: count.optional(), capacity: count.optional(),
   subagent: z.object({
     tools: names, instructionsFile: z.string(), concurrency: count.optional(), maxTurns: count.optional(), timeoutMs: count.optional()
   }).optional()

@@ -19,7 +19,7 @@ type Lane = {
   session: string | null; waiting: Task[]; active?: Task | null; maintenance?: AbortController; drain?: Promise<void>;
 };
 
-export function createInbox(run: Run, capacity = 20, db: Database) {
+export function createInbox(run: Run, capacity = 20, db: Database, cancelOnRestart: string[] = []) {
   const lanes = new Map<string | null, Lane>();
   const tasks = new Map<string, Task>();
 
@@ -111,6 +111,10 @@ export function createInbox(run: Run, capacity = 20, db: Database) {
 
   for (const row of db.query<Row, []>("SELECT * FROM inbox WHERE status IN ('queued','running') ORDER BY status='running' DESC, json_extract(event,'$.mode') IS 'interrupt' DESC,rowid").all()) {
     const task = restore(row);
+    if (cancelOnRestart.includes(task.event.session)) {
+      finish(task, "cancelled");
+      continue;
+    }
     tasks.set(task.event.id,task);
     const session = task.event.isolated ? null : task.event.session;
     const lane: Lane = lanes.get(session) ?? { session, waiting: [] };

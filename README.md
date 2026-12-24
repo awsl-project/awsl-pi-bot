@@ -145,6 +145,7 @@ docker run -d --name pi-custom \
 - **Instructions** — Mount a separate `AGENTS.md` for each workspace. Relative instruction paths resolve from the YAML file's directory.
 - **Storage** — Keep writable paths separate and accessible to UID 1000, GID 1001. SQLite stores session history and the request queue under `state`.
 - **Working directory** — Native tools use `execution.cwd` inside the separate runner. The agent only needs its instructions, memory and state. Upgrade the agent image before removing `paths.workspace` from an existing configuration. Keep the existing data mounts unchanged.
+- **Restart behavior** — Set `cancelOnRestart: [recovery]` to cancel queued and running requests in the named sessions on startup. Completed requests and history are retained. Other sessions resume normally. Use a new request ID to retry a cancelled request.
 - **Memory** — The agent reads `MEMORY.md` from the memory directory and archives idle sessions after 15 minutes. The archive prompt controls the summary written to `history.jsonl`.
 
 ## Tools

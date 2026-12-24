@@ -16,7 +16,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Origin, textOf, answerText, delegatedAnswer, subagentExtension } from "./extensions/subagent.ts";
 
 type Options = Pick<Workspace, "session" | "sessions" | "permissions" | "commands" | "maxTurns" |
-  "separateRequests" | "timeoutMs" | "capacity"> & ReturnType<typeof createModel> & {
+  "separateRequests" | "cancelOnRestart" | "timeoutMs" | "capacity"> & ReturnType<typeof createModel> & {
   path: string;
   instructions: string;
   archiveDir: string;
@@ -31,7 +31,7 @@ type Options = Pick<Workspace, "session" | "sessions" | "permissions" | "command
 
 export async function openAgent({ path, session = "chat", sessions, permissions, models, model, fallback, instructions, extensions = [],
   env, executionAllow, maxTurns = 64,
-  subagent, memory, archiveDir, archivePrompt, separateRequests = [], timeoutMs = 300000, capacity = 20, isolated = false, commands = [] }: Options) {
+  subagent, memory, archiveDir, archivePrompt, separateRequests = [], cancelOnRestart = [], timeoutMs = 300000, capacity = 20, isolated = false, commands = [] }: Options) {
   const db = new Database(path === ":memory:" ? path : path + ".queue");
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS stats (id TEXT PRIMARY KEY, n INTEGER)");
   async function complete(text: string, signal: AbortSignal, systemPrompt = instructions, selected = model): Promise<string> {
@@ -100,6 +100,18 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
     models, registry, env: env ? () => env : undefined, settings: { contextRetentionMs: 60000, documentRetentionMs: 60000 }
   }, ctx);
   const router = sessionRouter({ session, sessions, permissions }, extensions, delegated);
+  if (cancelOnRestart.length) {
+    const { tasks, submissions } = await harness.inspect(ctx);
+    for (const item of submissions) {
+      if (item.status !== "queued") continue;
+      const origin = await harness.snapshot(Origin, item.conversationId, ctx);
+      if (origin?.session && cancelOnRestart.includes(origin.session)) await harness.abortSubmission(item.id, ctx);
+    }
+    for (const { record } of tasks) {
+      const origin = await harness.snapshot(Origin, record.conversationId, ctx);
+      if (origin?.session && cancelOnRestart.includes(origin.session)) await harness.abortTask(record.id, ctx);
+    }
+  }
   await archive.importActivity(harness, router);
   async function resolve(root: Conversation, result: SettledSubmissionRecord, id: string, signal: AbortSignal) {
     const pending = await delegatedAnswer(harness, id, signal);
@@ -173,7 +185,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
       await cancelling;
       await root.configure({ model, modelTools: tools.modelTools }, ctx);
     }
-  }, capacity, db);
+  }, capacity, db, cancelOnRestart);
   function sweep() {
     for (const [name, rows] of Map.groupBy(archive.expired(), row => row.session)) {
       inbox.maintain(name, async signal => {
