@@ -10,6 +10,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { sessionRouter } from "./sessions.ts";
 import { createArchive } from "./memory.ts";
+import { imageHistory } from "./extensions/images.ts";
 import { messages, messageFeed } from "./extensions/messages.ts";
 import { createInbox } from "./inbox.ts";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
@@ -69,8 +70,10 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
   const registry = createRegistry();
   const archive = createArchive(db, archiveDir, complete, separateRequests, archivePrompt);
   registry.install(archive.extension);
+  const images = await imageHistory(path);
+  registry.install(images.extension);
   const names = new Set(["tool_search"]);
-  const installed = new Set(["tool-search"]);
+  const installed = new Set(["tool-search", images.extension.name]);
   const coding = env ? (CodingTools.tools ?? []).filter(t => !executionAllow || executionAllow.includes(t.name)) : [];
   if (executionAllow && (!Array.isArray(executionAllow) || coding.length !== executionAllow.length))
     throw new Error("原生工具白名单无效");
@@ -96,6 +99,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
     registry.install({ ...extension, tools: extension.tools?.map(register) });
   }
   const storage = await openNodeSqliteStorage(path);
+  await images.migrate();
   const harness = await Harness.open(storage, {
     models, registry, env: env ? () => env : undefined, settings: { contextRetentionMs: 60000, documentRetentionMs: 60000 }
   }, ctx);
@@ -197,12 +201,17 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
       });
     }
   }
+  const clean = () => void images.sweep().catch(error => console.error("图片缓存清理失败", error));
+  const cleanup = setInterval(clean, 86400000);
+  clean();
   const timer = setInterval(sweep, 60000);
   sweep();
   return { inbox, feed: messageFeed(harness), accepts: router.accepts, async close() {
     clearInterval(timer);
+    clearInterval(cleanup);
     await inbox.idle();
     await harness.close(ctx);
+    await images.close();
     db.close();
   } };
 }
