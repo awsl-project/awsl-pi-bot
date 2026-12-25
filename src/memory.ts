@@ -122,8 +122,8 @@ export function createArchive(db: Database, directory: string, complete: Complet
     touch(root: Conversation, name: string) {
       db.query("INSERT OR REPLACE INTO activity VALUES(?,?,unixepoch())").run(root.id, name);
     },
-    expired() {
-      return db.query<Activity, []>("SELECT * FROM activity WHERE updated <= unixepoch()-900 ORDER BY updated LIMIT 16").all();
+    expired(idleMinutes: number) {
+      return db.query<Activity, [number]>("SELECT * FROM activity WHERE updated <= unixepoch() - ? * 60 ORDER BY updated LIMIT 16").all(idleMinutes);
     },
     async compact(root: Conversation, signal: AbortSignal, blank = false) {
       const { entries, messages, head } = await root.context(ctx);

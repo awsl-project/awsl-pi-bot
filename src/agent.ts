@@ -16,7 +16,7 @@ import { createInbox } from "./inbox.ts";
 import { CodingTools, imageLimits } from "@earendil-works/pi-durable/tools";
 import { Origin, textOf, answerText, delegatedAnswer, subagentExtension } from "./extensions/subagent.ts";
 
-type Options = Pick<Workspace, "session" | "sessions" | "compaction" | "summaryToolChars" | "permissions" | "commands" | "maxTurns" |
+type Options = Pick<Workspace, "session" | "sessions" | "compaction" | "idleArchiveMinutes" | "summaryToolChars" | "permissions" | "commands" | "maxTurns" |
   "separateRequests" | "cancelOnRestart" | "timeoutMs" | "capacity"> & ReturnType<typeof createModel> & {
   path: string;
   instructions: string;
@@ -31,7 +31,7 @@ type Options = Pick<Workspace, "session" | "sessions" | "compaction" | "summaryT
 };
 
 export async function openAgent({ path, session = "chat", sessions, permissions, models, model, fallback, instructions, extensions = [],
-  env, executionAllow, compaction, summaryToolChars, maxTurns = 64,
+  env, executionAllow, compaction, idleArchiveMinutes = 15, summaryToolChars, maxTurns = 64,
   subagent, memory, archiveDir, archivePrompt, separateRequests = [], cancelOnRestart = [], timeoutMs = 300000, capacity = 20, isolated = false, commands = [] }: Options) {
   const db = new Database(path === ":memory:" ? path : path + ".queue");
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS stats (id TEXT PRIMARY KEY, n INTEGER)");
@@ -191,7 +191,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
     }
   }, capacity, db, cancelOnRestart);
   function sweep() {
-    for (const [name, rows] of Map.groupBy(archive.expired(), row => row.session)) {
+    for (const [name, rows] of Map.groupBy(archive.expired(idleArchiveMinutes), row => row.session)) {
       inbox.maintain(name, async signal => {
         for (const row of rows) {
           signal.throwIfAborted();
