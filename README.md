@@ -3,7 +3,7 @@
 [![Image build](https://github.com/awsl-project/awsl-pi-bot/actions/workflows/image.yaml/badge.svg)](https://github.com/awsl-project/awsl-pi-bot/actions/workflows/image.yaml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Run a [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable) agent behind your own chat client, webhook or messaging adapter. One process can serve multiple workspaces, each with its own credentials, sessions, memory and tools.
+Run a [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable) agent behind your own chat client, webhook or messaging adapter. One container can serve multiple workspaces, each with its own credentials, sessions, memory and tools.
 
 **[Quick start](#quick-start) · [API](#api) · [Workspaces](#workspaces) · [Tools](#tools) · [Build](#build)**
 
@@ -33,7 +33,7 @@ docker run -d --name pi-bot \
   ghcr.io/awsl-project/awsl-pi-bot:latest
 ```
 
-This starts a single workspace with a `chat` session and the built-in `emit_message` tool. The named volume keeps conversation state and memory across container replacements.
+This starts a single workspace with a `chat` session and the built-in `emit_message`, `read`, `write` and `edit` tools. Files stay in a private root under `/data/workspace`. Shell access is disabled by default. The named volume keeps conversation state and memory across container replacements.
 
 ### 3. Send a message and wait for the answer
 
@@ -141,14 +141,14 @@ docker run -d --name pi-custom \
   ghcr.io/awsl-project/awsl-pi-bot:latest /config/service.yaml
 ```
 
-- **Images** — Set `model.imageMaxSide` to a positive pixel limit such as `4096` for a vision-capable endpoint. Configure `fallback.imageMaxSide` separately. MCP tools can return PNG, JPEG, GIF and WebP image blocks directly, including mixed text and images. This works without a runner or file access. Workspace files still require an execution environment and permission to use `read`. Pi rejects oversized images without resizing them. Omit the setting for text-only models.
-- **GIF input** — Native `read` and MCP tools keep the original GIF in the workspace cache. The model receives a PNG. For animations the agent samples up to six frames by playback time, including the first and last frames, and arranges them in reading order. The preview is scaled down when needed. Invalid GIFs and those exceeding the decoding budget produce a text notice so the agent can request a smaller image.
+- **Images** — Set `model.imageMaxSide` to a positive pixel limit such as `4096` for a vision-capable endpoint. Configure `fallback.imageMaxSide` separately. MCP tools can return PNG, JPEG, GIF and WebP image blocks directly, including mixed text and images. This works without file access. Workspace files still require an execution environment and permission to use `read`. Pi rejects oversized images without resizing them. Omit the setting for text-only models.
+- **GIF input** — Native `read` and MCP tools keep the original GIF in the workspace cache. A separate process renders a PNG for the model. Previews run one at a time to bound memory use. For animations the agent samples up to six frames by playback time, including the first and last frames, and arranges them in reading order. The preview is scaled down when needed. Invalid GIFs and those exceeding the decoding budget produce a text notice so the agent can request a smaller image.
 - **Image history** — The model sees the latest batch of tool images together. Earlier tool images from the same user turn stay visible while the combined Base64 data fits Pi's default single-image budget (4.5 MiB). Older images become text markers in outgoing requests. Tool arguments, file paths and surrounding text remain available, so the agent can reread a file if needed. The provider receives the original bytes for each included image.
 - **Image storage** — Each workspace caches tool images under `paths.state/images`, keyed by SHA-256. SQLite stores references. Back up the entire state directory before upgrading. On startup, the agent moves existing inline images out of session entries one entry at a time. Older binaries cannot resolve these references. SQLite can reuse the freed pages, so the database file may keep its original size.
 - **Cache expiry** — At startup and daily, the agent removes cached copies last written more than seven days ago. Source files and memory archives are untouched. If an image is missing, the model receives a text marker and can request the original again.
 - **Instructions** — Mount a separate `AGENTS.md` for each workspace. Relative instruction paths resolve from the YAML file's directory.
 - **Storage** — Keep writable paths separate and accessible to UID 1000, GID 1001. SQLite stores session history and the request queue under `state`.
-- **Working directory** — Native tools use `execution.cwd` inside the separate runner. The agent only needs its instructions, memory and state. Upgrade the agent image before removing `paths.workspace` from an existing configuration. Keep the existing data mounts unchanged.
+- **Working directory** — `execution.cwd` is interpreted inside the workspace sandbox. Keep the existing data mounts when upgrading. Replace external execution sockets with the slot configuration below.
 - **Restart behavior** — Set `cancelOnRestart: [recovery]` to cancel queued and running requests in the named sessions on startup. Completed requests and history are retained. Other sessions resume normally. Use a new request ID to retry a cancelled request.
 - **Memory** — The agent reads `MEMORY.md` from the memory directory and archives idle sessions after 15 minutes. The archive prompt controls the summary written to `history.jsonl`.
 
@@ -169,9 +169,59 @@ mcp:
 | --- | --- |
 | MCP | Use Streamable HTTP, SSE or stdio. Authorize each workspace on the server. Stdio commands run with the agent's privileges. |
 | Background work | Configure `subagent.tools` and `subagent.instructionsFile` to delegate work while the main session continues. |
-| Native file and shell tools | Connect a separate execution environment through `execution.socket`. The image includes the matching upstream `/opt/runner/pi-env` binary. Supply your own isolated runner. |
+| Native file and shell tools | Assign one sandbox slot per workspace. The image includes the matching upstream `pi-env` binary. |
 
 See the [configuration schema](src/config.ts) for session allowlists, fallback models, execution permissions and timeouts.
+
+### Shared plugins
+
+Declare trusted MCP stdio commands once at the top level. The agent launches one process per plugin and shares its connection across authorized workspaces. The image includes the Bun runtime for trusted TypeScript plugins. A channel can submit messages to the loopback API with its workspace token. Store tokens in mounted files. Keep stdout for MCP and log to stderr.
+
+```yaml
+plugins:
+  catalog:
+    command: bun
+    args: ["/plugins/catalog.ts"]
+    env: {CATALOG_URL: "https://catalog.example.com"}
+```
+
+Add the following block to each authorized workspace.
+
+```yaml
+mcp:
+  - name: catalog
+    transport: plugin
+    allow: [lookup_item]
+```
+
+The agent sets `awsl.dev/workspace` in MCP request metadata for discovery and calls. Calls also include `awsl.dev/requestId`. Check both the workspace and its permissions in the plugin. A plugin has the agent's filesystem privileges. If it exits unexpectedly, the agent exits so the container restart policy can recover both.
+
+### Workspace sandboxes
+
+For shell access, add this block to one workspace in the custom configuration.
+
+```yaml
+execution:
+  slot: 1
+  cwd: /workspaces/example
+  allow: [read, write, edit, bash]
+```
+
+Use one slot from 1 through 8 per shell workspace. Mount exactly one data directory under each slot. Prepare the workspace and its `memory` directory with group 1001 and mode 0770. To let the agent and native tools use the same memory, mount that directory at the configured `paths.memory` as well. Add these flags to the custom Docker command before the image name.
+
+```bash
+  --read-only --security-opt no-new-privileges \
+  --cap-drop ALL --cap-add SYS_CHROOT --cap-add SETUID --cap-add SETGID \
+  --tmpfs /run/pi:mode=750,gid=1001 --tmpfs /tmp \
+  --tmpfs /jails/1/tmp:mode=770,gid=1001,size=64m \
+  -v "$PWD/example:/jails/1/workspaces/example" \
+  -v "$PWD/example/memory:/data/example/memory" \
+  -v /dev/null:/jails/1/dev/null -v /dev/urandom:/jails/1/dev/urandom:ro \
+```
+
+Slot 0 is file-only. Mount its directory at `/jails/0/workspace`, set `cwd: /workspace` and allow only file tools. Omit the shell slot mounts and devices in that case.
+
+The entrypoint prepares a chroot per mounted slot, drops privileges and starts the bundled Tini and agent as UID 1000. Omit Docker’s `--init` flag so the supervisor and agent can signal each other without extra capabilities. A small listener in each jail runs as UID 10000 plus the slot number. It starts `pi-env` on first connection with a clean environment. Seccomp restricts networking and cross-process access. Shell slots include Bash, Python 3.14, Pillow, FFmpeg, FFprobe and fonts. Read-only runtime files share disk space through hard links. All slots share the container kernel, memory and CPU budget. Use separate containers for mutually untrusted operators or independent resource limits.
 
 ## Build
 

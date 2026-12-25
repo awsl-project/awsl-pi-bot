@@ -1,7 +1,8 @@
 import { createConnection } from "node:net";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 
-export function remoteEnvironment(socketPath: string, cwd: string) {
+export function sandboxEnvironment(slot: number, cwd: string) {
+  const socketPath = `/run/pi/${slot}.sock`;
   const connection = new Connection({
     async transport(token, events, signal) {
       const socket = createConnection({ path: socketPath, signal });

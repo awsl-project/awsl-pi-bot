@@ -74,3 +74,8 @@ export function gifPreview(data: Buffer, limits: ImageLimits): (ImageContent | T
   if (count === 1) return [image];
   return [{ type: "text", text: `[Animated GIF: ${tile} of ${count} frames in playback order, left to right, ${columns} per row.]` }, image];
 }
+
+if (import.meta.main) {
+  const data = Buffer.from(await Bun.stdin.arrayBuffer());
+  await Bun.write(Bun.stdout, JSON.stringify(gifPreview(data, JSON.parse(process.argv[2]!))));
+}

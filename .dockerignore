@@ -6,3 +6,4 @@
 !src/**/*.ts
 !defaults/
 !defaults/*.md
+!init.c

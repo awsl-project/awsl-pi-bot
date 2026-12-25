@@ -1,14 +1,14 @@
 import { configSchema } from "./config.ts";
 import type { Client } from "./api.ts";
 import { constants } from "node:fs";
-import { mkdir, open, readFile, realpath } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
-import { remoteEnvironment } from "./environment.ts";
+import { sandboxEnvironment } from "./environment.ts";
 import { startApi } from "./api.ts";
 import { openAgent } from "./agent.ts";
 import { createModel } from "./model.ts";
-import { connectTools } from "./mcp.ts";
+import { connectClient, connectTools } from "./mcp.ts";
 
 const file = process.argv[2] && resolve(process.argv[2]);
 const base = file ? dirname(file) : "/opt/defaults";
@@ -16,6 +16,7 @@ const config = configSchema.parse(file ? parse(await readFile(file, "utf8")) : {
   listen: { hostname: "0.0.0.0", port: 8080 },
   workspaces: [{
     id: "default", session: "chat", tokenEnv: "BOT_TOKEN",
+    execution: { slot: 0, cwd: "/", allow: ["read", "write", "edit"] },
     model: { id: process.env.MODEL_ID, baseUrl: process.env.MODEL_BASE_URL, keyEnv: "API_KEY" },
     paths: {
       agents: "AGENTS.md", archive: "archive.md",
@@ -27,7 +28,26 @@ const clients = new Map<string, Client>();
 const ids = new Set<string>();
 const paths = new Set<string>();
 const resources: { close(): void | Promise<void> }[] = [];
-const sockets = new Set<string>();
+const directories = new Set<string>();
+async function reserve(path: string) {
+  const info = await stat(path, { bigint: true });
+  const id = info.dev + "/" + info.ino;
+  if (!info.isDirectory() || directories.has(id)) throw new Error("工作区目录重复绑定或无效");
+  directories.add(id);
+}
+const plugins = new Map<string, Awaited<ReturnType<typeof connectClient>>>();
+let stopping = false;
+for (const [name, plugin] of Object.entries(config.plugins ?? {})) {
+  const client = await connectClient({ ...plugin, transport: "stdio" });
+  client.onclose = () => {
+    if (!stopping) {
+      console.error("插件意外退出", name);
+      process.exit(1);
+    }
+  };
+  plugins.set(name, client);
+  resources.push(client);
+}
 
 for (const ws of config.workspaces) {
   const token = ws.tokenFile ? (await readFile(ws.tokenFile, "utf8")).trim() : ws.tokenEnv && process.env[ws.tokenEnv];
@@ -43,6 +63,7 @@ for (const ws of config.workspaces) {
       if (path === prior || path.startsWith(prior + "/") || prior.startsWith(path + "/"))
         throw new Error("工作区路径重叠");
     }
+    if (name !== "agents") await reserve(path);
     paths.add(path);
     locations[name] = path;
   }
@@ -59,16 +80,27 @@ for (const ws of config.workspaces) {
       if (!value) throw new Error("缺少 MCP 凭据");
       headers[key] = value;
     }
-    const mcp = await connectTools({ ...server, headers });
+    const mcp = await connectTools({ ...server, headers }, ws.id, plugins);
     resources.push(mcp);
     extensions.push(mcp.extension);
   }
   let environment;
   if (ws.execution) {
-    const socket = await realpath(resolve(base, ws.execution.socket));
-    if (sockets.has(socket)) throw new Error("工作区执行器重复绑定");
-    sockets.add(socket);
-    environment = remoteEnvironment(socket, ws.execution.cwd);
+    const { slot, cwd } = ws.execution;
+    if (!(await stat(`/run/pi/${slot}.sock`)).isSocket()) throw new Error("工作区沙箱缺失");
+    if (file) {
+      const root = `/jails/${slot}`;
+      if (slot === 0) {
+        if (cwd !== "/workspace" || !ws.execution.allow || ws.execution.allow.includes("bash"))
+          throw new Error("文件沙箱配置无效");
+      } else {
+        const entries = await readdir(root + "/workspaces");
+        if (entries.length !== 1 || cwd !== "/workspaces/" + entries[0])
+          throw new Error("沙箱挂载与工作目录不匹配");
+      }
+      await reserve(root + cwd);
+    }
+    environment = sandboxEnvironment(slot, cwd);
     resources.push(environment);
   }
   const agent = await openAgent({
@@ -100,6 +132,7 @@ for (const ws of config.workspaces) {
 const server = startApi(token => clients.get(token), config.listen);
 console.log("Agent API", server.url.origin, "工作区", clients.size);
 async function shutdown() {
+  stopping = true;
   await server.stop(true);
   for (const resource of resources.reverse()) await resource.close();
   process.exit(0);

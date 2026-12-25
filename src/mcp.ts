@@ -4,7 +4,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { imageLimits } from "@earendil-works/pi-durable/tools";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { Origin } from "./extensions/subagent.ts";
-import type { Server } from "./config.ts";
+import type { Server, Transport } from "./config.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
@@ -13,8 +13,7 @@ import { defineTool, defineExtension } from "@earendil-works/pi-durable";
 
 const inlineBytes = 256 * 1024;
 
-export async function connectTools(config: Server) {
-  if (!["stdio", "http", "sse"].includes(config.transport)) throw new Error("未知 MCP 传输");
+export async function connectClient(config: Exclude<Transport, { transport: "plugin" }>) {
   const transport = config.transport === "stdio"
     ? new StdioClientTransport({ command: config.command, args: config.args, env: config.env })
     : config.transport === "sse" ? new SSEClientTransport(new URL(config.url), {
@@ -25,10 +24,24 @@ export async function connectTools(config: Server) {
   const client = new Client({ name: "awsl-pi-bot", version: "0.1" });
   try {
     await client.connect(transport);
+    return client;
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
+}
+
+export async function connectTools(config: Server, workspace: string, plugins: Map<string, Client>) {
+  const shared = config.transport === "plugin";
+  const client = shared ? plugins.get(config.name) : await connectClient(config);
+  if (!client) throw new Error("插件未配置 " + config.name);
+  const meta = shared ? { "awsl.dev/workspace": workspace } : undefined;
+  const close = () => shared ? undefined : client.close();
+  try {
     const tools: ToolRegistration[] = [];
     let cursor;
     do {
-      const page = await client.listTools({ cursor });
+      const page = await client.listTools({ cursor, _meta: meta });
       for (const item of page.tools) {
         if (!config.allow.includes(item.name)) continue;
         tools.push(defineTool({
@@ -42,7 +55,7 @@ export async function connectTools(config: Server) {
             if (!origin?.id) throw new Error("缺少会话身份");
             if (!config.allow.includes(item.name)) throw new Error("工具未授权");
             const result = await client.callTool({ name: item.name, arguments: z.record(z.string(), z.unknown()).parse(args),
-              _meta: { "awsl.dev/requestId": origin.id } }, undefined, {
+              _meta: { ...meta, "awsl.dev/requestId": origin.id } }, undefined, {
               timeout: config.timeoutMs ?? 60000, signal: context?.abortSignal
             });
             const {content, isError} = CallToolResultSchema.parse(result);
@@ -83,9 +96,9 @@ export async function connectTools(config: Server) {
       }
       cursor = page.nextCursor;
     } while (cursor);
-    return { extension: defineExtension({ name: config.name, tools }), close: () => client.close() };
+    return { extension: defineExtension({ name: config.name, tools }), close };
   } catch (error) {
-    await client.close();
+    await close();
     throw error;
   }
 }

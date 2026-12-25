@@ -1,11 +1,11 @@
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import { defineExtension, GenerationTask, hook, ToolTask } from "@earendil-works/pi-durable";
-import { gifPreview } from "./gif.ts";
+import type { ImageLimits } from "@earendil-works/pi-durable/tools";
 import { DEFAULT_IMAGE_LIMITS } from "@earendil-works/pi-durable/tools";
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, lstatSync, renameSync, unlinkSync } from "node:fs";
-import { mkdir, mkdtemp, open, opendir, realpath, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, rename, unlink, mkdir, mkdtemp, open, opendir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -13,6 +13,21 @@ type Block = ImageContent | TextContent;
 type Reference = TextContent & { imageRef: string; mimeType: string; bytes: number };
 const key = /^[a-f0-9]{64}$/;
 const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+
+let gifQueue = Promise.resolve();
+function preview(data: Buffer, limits: ImageLimits) {
+  const result = gifQueue.then(async () => {
+    const entry = import.meta.dir.startsWith("/$bunfs/") ? "/opt/gif.js" : join(import.meta.dir, "gif.ts");
+    const child = Bun.spawn(["bun", entry, JSON.stringify(limits)], {
+      stdin: data, stdout: "pipe", stderr: "ignore", env: { PATH: process.env.PATH }, timeout: 15000
+    });
+    const blocks: Block[] = await new Response(child.stdout).json();
+    if (await child.exited) throw new Error("GIF preview failed");
+    return blocks;
+  });
+  gifQueue = result.then(() => {}, () => {});
+  return result;
+}
 
 function isReference(block: Block): block is Reference {
   return block.type === "text" && "imageRef" in block && typeof block.imageRef === "string" && key.test(block.imageRef)
@@ -35,7 +50,7 @@ export async function imageHistory(path: string, limits = DEFAULT_IMAGE_LIMITS) 
       const temp = join(dir, randomUUID() + ".tmp");
       try {
         await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true });
-        renameSync(temp, join(dir, imageRef));
+        await rename(temp, join(dir, imageRef));
       } catch (error) {
         await rm(temp, { force: true });
         throw error;
@@ -56,7 +71,7 @@ export async function imageHistory(path: string, limits = DEFAULT_IMAGE_LIMITS) 
           if (digest(data) === ref.imageRef) {
             if (ref.mimeType !== "image/gif") return [{ type: "image", mimeType: ref.mimeType, data: data.toString("base64") }];
             try {
-              return gifPreview(data, limits);
+              return await preview(data, limits);
             } catch {
               return [{ type: "text", text: "[GIF preview unavailable. Extract a smaller PNG from the original if needed.]" }];
             }
@@ -150,8 +165,8 @@ export async function imageHistory(path: string, limits = DEFAULT_IMAGE_LIMITS) 
     for await (const { name } of await opendir(dir)) {
       if (!key.test(name) && !/^[0-9a-f-]{36}\.tmp$/.test(name)) continue;
       const file = join(dir, name);
-      const info = lstatSync(file, { throwIfNoEntry: false });
-      if (info?.isFile() && info.mtimeMs < cutoff) unlinkSync(file);
+      const info = await lstat(file).catch(() => undefined);
+      if (info?.isFile() && info.mtimeMs < cutoff) await unlink(file);
     }
   }
 
