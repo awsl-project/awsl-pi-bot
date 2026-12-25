@@ -2,7 +2,7 @@ import type { Workspace } from "./config.ts";
 import { createModels, createProvider, envApiKeyAuth } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 
-function register(models: ReturnType<typeof createModels>, provider: string, { baseUrl, id, keyEnv, contextWindow = 500000, maxTokens = 4096, imageMaxSide }: Workspace["model"]) {
+function register(models: ReturnType<typeof createModels>, provider: string, { baseUrl, id, keyEnv, contextWindow, maxTokens = 4096, imageMaxSide }: Workspace["model"]) {
   models.setProvider(createProvider({
     id: provider, name: provider, baseUrl,
     auth: { apiKey: envApiKeyAuth("Gateway", [keyEnv]) },

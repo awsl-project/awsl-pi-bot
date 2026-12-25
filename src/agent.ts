@@ -16,7 +16,7 @@ import { createInbox } from "./inbox.ts";
 import { CodingTools, imageLimits } from "@earendil-works/pi-durable/tools";
 import { Origin, textOf, answerText, delegatedAnswer, subagentExtension } from "./extensions/subagent.ts";
 
-type Options = Pick<Workspace, "session" | "sessions" | "permissions" | "commands" | "maxTurns" |
+type Options = Pick<Workspace, "session" | "sessions" | "compaction" | "summaryToolChars" | "permissions" | "commands" | "maxTurns" |
   "separateRequests" | "cancelOnRestart" | "timeoutMs" | "capacity"> & ReturnType<typeof createModel> & {
   path: string;
   instructions: string;
@@ -31,7 +31,7 @@ type Options = Pick<Workspace, "session" | "sessions" | "permissions" | "command
 };
 
 export async function openAgent({ path, session = "chat", sessions, permissions, models, model, fallback, instructions, extensions = [],
-  env, executionAllow, maxTurns = 64,
+  env, executionAllow, compaction, summaryToolChars, maxTurns = 64,
   subagent, memory, archiveDir, archivePrompt, separateRequests = [], cancelOnRestart = [], timeoutMs = 300000, capacity = 20, isolated = false, commands = [] }: Options) {
   const db = new Database(path === ":memory:" ? path : path + ".queue");
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS stats (id TEXT PRIMARY KEY, n INTEGER)");
@@ -68,7 +68,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
     };
   }
   const registry = createRegistry();
-  const archive = createArchive(db, archiveDir, complete, separateRequests, archivePrompt);
+  const archive = createArchive(db, archiveDir, complete, separateRequests, archivePrompt, summaryToolChars);
   registry.install(archive.extension);
   const images = await imageHistory(path, imageLimits(models.getModel(model.provider, model.modelId)));
   registry.install(images.extension);
@@ -101,7 +101,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
   const storage = await openNodeSqliteStorage(path);
   await images.migrate();
   const harness = await Harness.open(storage, {
-    models, registry, env: env ? () => env : undefined, settings: { contextRetentionMs: 60000, documentRetentionMs: 60000 }
+    models, registry, env: env ? () => env : undefined, settings: { compaction, contextRetentionMs: 60000, documentRetentionMs: 60000 }
   }, ctx);
   const router = sessionRouter({ session, sessions, permissions }, extensions, delegated);
   if (cancelOnRestart.length) {

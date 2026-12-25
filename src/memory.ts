@@ -12,18 +12,20 @@ import type { sessionRouter } from "./sessions.ts";
 type Complete = (text: string, signal: AbortSignal, prompt: string) => Promise<string>;
 type Activity = { conversation: ConversationId; session: string };
 
-function transcript(messages: readonly Message[]) {
-  return messages.filter(m => m.role !== "system").map(m => {
+function transcript(messages: readonly Message[], toolChars?: number) {
+  return messages.map(m => {
     const text = typeof m.content === "string" ? m.content : m.content.map(block => {
       if (block.type === "text") return block.text;
       if (block.type === "toolCall") return block.name;
       return "";
     }).join("\n");
+    if (toolChars && m.role === "toolResult" && text.length > toolChars)
+      return m.role + ": " + text.slice(0, toolChars).toWellFormed() + "… [truncated]";
     return m.role + ": " + text;
   }).join("\n").replace(/<think\b[^>]*>[\s\S]*?(?:<\/think>|$)/gi, "").trim();
 }
 
-export function createArchive(db: Database, directory: string, complete: Complete, separateRequests: string[], prompt: string) {
+export function createArchive(db: Database, directory: string, complete: Complete, separateRequests: string[], prompt: string, summaryToolChars?: number) {
   db.exec(`CREATE TABLE IF NOT EXISTS activity (conversation INTEGER PRIMARY KEY, session TEXT, updated INTEGER);
     CREATE TABLE IF NOT EXISTS checkpoints (conversation INTEGER PRIMARY KEY, boundary TEXT, summary TEXT)`);
   const lookup = (id: ConversationId) => db.query<{session: string}, [number]>("SELECT session FROM activity WHERE conversation=?").get(id)?.session;
@@ -70,8 +72,10 @@ export function createArchive(db: Database, directory: string, complete: Complet
     if (previous?.boundary === boundary) return previous.summary;
     const first = entries[0];
     const prior = ResetEntry.is(first) || CompactionEntry.is(first) ? first.model?.length ?? 0 : 0;
-    const checkpoint = prior ? transcript(messages.slice(0, prior)) : "";
-    const raw = transcript(messages.slice(prior));
+    const history = messages.filter(m => m.role !== "system");
+    const checkpoint = transcript(history.slice(0, prior));
+    const recent = history.slice(prior);
+    const raw = transcript(recent, summaryToolChars);
     if (!raw) return checkpoint || "(nothing)";
     const records: string[] = [];
     let summary: string;
@@ -83,7 +87,7 @@ export function createArchive(db: Database, directory: string, complete: Complet
       records.push(summary);
     } catch {
       signal.throwIfAborted();
-      const parts = raw.match(/[\s\S]{1,16000}/gu) ?? [""];
+      const parts = transcript(recent).match(/[\s\S]{1,16000}/gu) ?? [""];
       for (const [i, part] of parts.entries()) records.push(`[RAW] ${messages.length} messages (part ${i+1}/${parts.length})\n${part}`);
       const tail = records.at(-1) ?? raw;
       summary = checkpoint ? checkpoint.slice(0, 8000) + "\n" + tail.slice(-8000) : tail;
