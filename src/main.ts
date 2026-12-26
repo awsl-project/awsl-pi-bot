@@ -104,7 +104,7 @@ for (const ws of config.workspaces) {
     resources.push(environment);
   }
   const agent = await openAgent({
-    ...createModel(ws.model, ws.fallback), env: environment?.env, executionAllow: ws.execution?.allow, commands: ws.commands, isolated: ws.permissions?.includes("isolated"),
+    ...createModel(ws.model, ws.fallback), env: environment?.env, executionAllow: ws.execution?.allow, commands: ws.commands, searchGroups: ws.searchGroups, isolated: ws.permissions?.includes("isolated"),
     archiveDir: locations.memory, separateRequests: ws.separateRequests, cancelOnRestart: ws.cancelOnRestart, session: ws.session, sessions: ws.sessions, permissions: ws.permissions, archivePrompt, subagent,
     compaction: ws.compaction, idleArchiveMinutes: ws.idleArchiveMinutes, summaryToolChars: ws.summaryToolChars, timeoutMs: ws.timeoutMs, capacity: ws.capacity, maxTurns: ws.maxTurns,
     memory: async () => {

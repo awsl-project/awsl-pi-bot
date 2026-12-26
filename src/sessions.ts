@@ -1,6 +1,7 @@
 import type { ConversationId, Extension, Harness, ToolRegistration } from "@earendil-works/pi-durable";
 import type { Workspace } from "./config.ts";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { silence } from "./extensions/subagent.ts";
 import { defineDocFamily } from "@earendil-works/pi-durable";
 
 const Sessions = defineDocFamily<{ id?: ConversationId }, null>({
@@ -20,7 +21,7 @@ export function sessionRouter({ session, sessions = {}, permissions = [] }: Pick
     if (tools.length !== list.length) throw new Error("会话工具缺失或重复");
     scopes.set(name, tools);
   }
-  const main = scopes.get(session) ?? available;
+  const main = scopes.get(session) ?? available.filter(t => t !== silence);
   const remove = available.filter(t => delegated.has(t.name) || !main.includes(t));
   const accepts = (name: string) => name === session || scopes.has(name) || permissions.includes("create_session");
 

@@ -8,15 +8,16 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { AssistantEntry, createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
+import { searchPolicy } from "./extensions/search.ts";
 import { sessionRouter } from "./sessions.ts";
 import { createArchive } from "./memory.ts";
 import { imageHistory } from "./extensions/images.ts";
 import { messages, messageFeed } from "./extensions/messages.ts";
 import { createInbox } from "./inbox.ts";
 import { CodingTools, imageLimits } from "@earendil-works/pi-durable/tools";
-import { Origin, textOf, answerText, delegatedAnswer, subagentExtension } from "./extensions/subagent.ts";
+import { silence, Origin, textOf, answerText, delegatedAnswer, subagentExtension } from "./extensions/subagent.ts";
 
-type Options = Pick<Workspace, "session" | "sessions" | "compaction" | "idleArchiveMinutes" | "summaryToolChars" | "permissions" | "commands" | "maxTurns" |
+type Options = Pick<Workspace, "session" | "sessions" | "searchGroups" | "compaction" | "idleArchiveMinutes" | "summaryToolChars" | "permissions" | "commands" | "maxTurns" |
   "separateRequests" | "cancelOnRestart" | "timeoutMs" | "capacity"> & ReturnType<typeof createModel> & {
   path: string;
   instructions: string;
@@ -30,7 +31,7 @@ type Options = Pick<Workspace, "session" | "sessions" | "compaction" | "idleArch
   subagent?: NonNullable<Workspace["subagent"]> & { prompt: string };
 };
 
-export async function openAgent({ path, session = "chat", sessions, permissions, models, model, fallback, instructions, extensions = [],
+export async function openAgent({ path, session = "chat", sessions, searchGroups, permissions, models, model, fallback, instructions, extensions = [],
   env, executionAllow, compaction, idleArchiveMinutes = 15, summaryToolChars, maxTurns = 64,
   subagent, memory, archiveDir, archivePrompt, separateRequests = [], cancelOnRestart = [], timeoutMs = 300000, capacity = 20, isolated = false, commands = [] }: Options) {
   const db = new Database(path === ":memory:" ? path : path + ".queue");
@@ -49,6 +50,8 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
     }
     return textOf(response);
   }
+  if ([...Object.values(sessions ?? {}), subagent?.tools].some(names => names?.includes(silence.name)))
+    extensions = [...extensions, { name: "app.silence", tools: [silence] }];
   const childTools = new Set(subagent?.tools ?? []);
   function register(tool: ToolRegistration): ToolRegistration {
     return {
@@ -70,6 +73,7 @@ export async function openAgent({ path, session = "chat", sessions, permissions,
   const registry = createRegistry();
   const archive = createArchive(db, archiveDir, complete, separateRequests, archivePrompt, summaryToolChars);
   registry.install(archive.extension);
+  if (searchGroups?.length) registry.install(searchPolicy(searchGroups));
   const images = await imageHistory(path, imageLimits(models.getModel(model.provider, model.modelId)));
   registry.install(images.extension);
   const names = new Set(["tool_search"]);

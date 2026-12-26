@@ -22,6 +22,9 @@ const workspace = z.object({
   id: z.string(), session: z.string(), tokenEnv: z.string().optional(), tokenFile: z.string().optional(),
   paths: z.object({ agents: z.string(), archive: z.string(), memory: z.string(), state: z.string() }),
   model, fallback: model.optional(), mcp: z.array(server).optional(),
+  searchGroups: z.array(z.object({
+    tools: names.nonempty(), limit: count.optional(), stopOnError: z.boolean().optional()
+  })).optional(),
   idleArchiveMinutes: count.optional(), summaryToolChars: count.optional(),
   compaction: z.strictObject({
     reserveTokens: count, backgroundTokens: z.int().nonnegative(), keepRecentTokens: count.optional()

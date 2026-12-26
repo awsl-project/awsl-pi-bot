@@ -14,7 +14,7 @@ type Frame = { id: string; seq: number } & (
 );
 
 function view(task: Task) {
-  return { id: task.event.id, status: task.status, answer: task.answer };
+  return { id: task.event.id, status: task.status, answer: task.answer, silent: task.answer === "" || undefined };
 }
 
 async function follow(client: Client, task: Task, after: number, signal: AbortSignal, send: (frame: Frame) => void) {

@@ -66,6 +66,10 @@ Authenticate every request with the workspace bearer token, including the WebSoc
 | `DELETE /v1/tasks/{id}` | Cancel a queued or running task. Requires `interrupt`. |
 | `WS /v1/ws` | Send the same JSON as the POST endpoint. Receive an `ack`, zero or more `message` frames and a `final` frame for each accepted request. |
 
+### Silent completion
+
+Add `stay_silent` to a session's tool list or to `subagent.tools` to allow silent completion. This built-in tool uses Pi Durable's termination control. Call it alone when no public reply is appropriate. An entirely silent run returns `status: "completed"`, `silent: true` and an empty `answer` over HTTP, SSE and WebSocket. When delegated tasks finish together, only their nonempty replies are joined. Previously published messages remain visible.
+
 ### Multiple messages per request
 
 For a four-part response, the model can call `emit_message` three times and give the fourth part as its final answer. The client receives each message as soon as Pi Durable commits it. The model decides when to use the tool. Regular answers can skip it. The tool is available in the main chat and sessions that inherit its tools. Restricted secondary sessions and delegated tasks do not get it.
@@ -154,6 +158,17 @@ docker run -d --name pi-custom \
 - **Memory** — The agent reads `MEMORY.md` from the memory directory and archives each idle session once after 15 minutes by default. Set `idleArchiveMinutes` to a positive integer per workspace to change this delay. The agent checks once a minute and starts counting again when a turn finishes. The archive prompt also supplies the summary for native compaction. Set the workspace field `summaryToolChars` to limit the characters per tool result sent for summarization. Omit it for full text. The transcript keeps the original results. If summarization fails, the archive keeps the unabridged text in `history.jsonl`.
 
 ## Tools
+
+A workspace can group related read-only searches by source. For example, two tools sharing a quota can use the following policy.
+
+```yaml
+searchGroups:
+  - tools: [catalog_search, catalog_lookup]
+    limit: 2
+    stopOnError: true
+```
+
+Within one Pi run, the first search in each group may execute in each model round. Repeated successful calls with identical arguments are blocked. The optional `limit` counts successful calls across the group, including pages. With `stopOnError`, a tool failure stops further calls to the group for this run. Keep polling, freshness checks and unrelated sources outside the group. Tool permissions still come from the workspace and session.
 
 Add an `mcp` list to a workspace to expose selected tools through tool search.
 

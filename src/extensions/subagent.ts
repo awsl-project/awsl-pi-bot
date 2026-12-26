@@ -18,9 +18,19 @@ const Delegations = defineDocFamily<{ calls: Record<string, Call> }, null>({
   initial: () => ({ calls: {} }), checkpointWhen: () => true
 });
 
+export const silence = defineTool({
+  name: "stay_silent", replay: "safe",
+  description: "End without a public reply. Call alone without text when instructed to remain silent.",
+  parameters: obj({}),
+  async execute() { return { control: { terminate: true } }; }
+});
+
 export function answerText(entry?: EntryRecord) {
   if (!entry?.model) throw new Error("缺少回复");
-  return entry.model.flatMap(m => m.role === "assistant" ? [textOf(m)] : []).join("\n");
+  if (entry.model.some(m => m.role === "assistant" && m.content.some(b => b.type === "toolCall" && b.name === silence.name))) return "";
+  const text = entry.model.flatMap(m => m.role === "assistant" ? [textOf(m)] : []).join("\n");
+  if (!text.trim()) throw new Error("缺少回复");
+  return text;
 }
 
 export function textOf(message: AssistantMessage) {
@@ -105,7 +115,7 @@ export async function delegatedAnswer(harness: Harness, origin: string, signal: 
     if (signal.aborted) stop();
     try {
       const { outcome } = (await harness.waitForTask(id, ctx)).state;
-      if (outcome.status !== "completed" || !outcome.result) throw new Error("子会话未完成");
+      if (outcome.status !== "completed" || outcome.result == null) throw new Error("子会话未完成");
       return outcome.result;
     } finally {
       clearTimeout(timer);
@@ -116,6 +126,6 @@ export async function delegatedAnswer(harness: Harness, origin: string, signal: 
     const results = await Promise.allSettled(calls.map(wait));
     const error = results.find(r => r.status === "rejected");
     if (error) throw error.reason;
-    return results.flatMap(r => r.status === "fulfilled" ? [r.value] : []).join("\n");
+    return results.flatMap(r => r.status === "fulfilled" && r.value ? [r.value] : []).join("\n");
   } };
 }
